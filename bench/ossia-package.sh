@@ -1,0 +1,33 @@
+#!/bin/bash
+# Assemble the Linux archive from a completed non-PGO build.sh installation.
+set -euo pipefail
+prefix=$(realpath "${1:?expected the install prefix}")
+work=$(realpath "${2:?expected the build work directory}")
+repo=$(cd "$(dirname "$0")/.." && pwd)
+name=clangwerk-23.1.8-ossia.1-linux-x86_64-v3
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+pkg=$stage/$name
+mkdir -p "$pkg"/{bin,bench,lib/cwk/bin,lib/cwk/lib,licenses}
+install -m755 "$prefix/bin/cwk" "$pkg/bin/"
+install -m755 "$prefix/lib/cwk/bin/clang" "$pkg/lib/cwk/bin/"
+ln -s clang "$pkg/lib/cwk/bin/clang++"
+cp -a "$prefix/lib/cwk/lib/clang" "$pkg/lib/cwk/lib/"
+install -m755 "$repo/bench/ossia-pch.sh" "$pkg/bench/"
+cp "$repo/LICENSE" "$pkg/"
+cp "$repo/docs/ossia.md" "$pkg/README.md"
+llvm=$work/llvm-project
+tpde=$work/tpde
+cp "$llvm/LICENSE.TXT" "$pkg/licenses/LLVM-project.txt"
+for lib in llvm clang; do cp "$llvm/$lib/LICENSE.TXT" "$pkg/licenses/$lib.txt"; done
+cp "$llvm/llvm/lib/Support/BLAKE3/LICENSE" "$pkg/licenses/BLAKE3.txt"
+cp -r "$tpde/LICENSES" "$pkg/licenses/TPDE"
+cp "$tpde/CREDITS" "$pkg/licenses/TPDE/"
+for dep in fadec disarm spdlog; do cp "$tpde/deps/$dep/LICENSE" "$pkg/licenses/$dep.txt"; done
+{
+  echo "$(git -C "$repo" rev-parse HEAD)  ossia/clangwerk"
+  echo "$(git -C "$llvm" rev-parse HEAD)  llvm/llvm-project"
+  echo "$(git -C "$tpde" rev-parse HEAD)  tpde2/tpde"
+} > "$pkg/REVISIONS"
+tar --sort=name --mtime="@$(git -C "$repo" log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner --mode='go-w' -C "$stage" -cf - "$name" | xz -T6 -4 > "$name.tar.xz"
+sha256sum "$name.tar.xz" > SHA256SUMS
