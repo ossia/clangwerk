@@ -656,7 +656,9 @@ static void write_inlined(const string &path, bool add = false) {
 // Writes the files that this one includes or uses. The server adds what those include.
 static bool write_deps(SourceManager &SM) {
   UsedHeaders V(SM);
-  for (Decl *D : g.ast->getTranslationUnitDecl()->decls())
+  // The declarations parsed for this file are already in memory. Loading the rest
+  // can stall the AST reader on a PCH, only to skip those declarations below.
+  for (Decl *D : g.ast->getTranslationUnitDecl()->noload_decls())
     if (D->getLocation().isValid() && !(SM.getFileID(SM.getExpansionLoc(D->getLocation())) < g.first)) V.TraverseDecl(D);
   for (FileID F : g.used)
     if (auto E = SM.getFileEntryRefForID(F)) g.included.insert(path_of(E->getFileEntry()));
