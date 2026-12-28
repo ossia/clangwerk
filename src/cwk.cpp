@@ -1244,6 +1244,18 @@ static void use_large_pages_for_code() {
   }
 }
 
+// Installed builds keep the patched driver and resource headers next to cwk's
+// bin directory. Resolve the path relative to the real binary, even via a symlink.
+static const string &clang_driver() {
+  static const string path = [] {
+    std::filesystem::path driver(CWK_CLANG);
+    if (driver.is_relative())
+      driver = std::filesystem::read_symlink("/proc/self/exe").parent_path() / driver;
+    return driver.lexically_normal().string();
+  }();
+  return path;
+}
+
 // The process that becomes layer 0. Every other layer and every compiler is a fork of it.
 [[noreturn]] static void run_clang() {
   use_large_pages_for_code();
@@ -1270,7 +1282,7 @@ static void use_large_pages_for_code() {
   llvm::InitializeAllAsmPrinters();
   llvm::InitializeAllAsmParsers();
 
-  vector<const char *> args = {CWK_CLANG};
+  vector<const char *> args = {clang_driver().c_str()};
   if (g.c) args.push_back("--driver-mode=gcc");
   for (auto &f : g.flags) args.push_back(f.c_str());
   args.push_back("-fsyntax-only");
@@ -1918,7 +1930,7 @@ static vector<string> target_flags() {
 static bool link_program() {
   // A copy of the program may be running, so the new one replaces the file instead of its content.
   string made = g.out + ".new";
-  vector<string> cmd = {CWK_CLANG, g.windows ? "-fuse-ld=lld" : "-fuse-ld=mold", "-Qunused-arguments", "-pthread", "-o", made}; // mold writes ELF only
+  vector<string> cmd = {clang_driver(), g.windows ? "-fuse-ld=lld" : "-fuse-ld=mold", "-Qunused-arguments", "-pthread", "-o", made}; // mold writes ELF only
   for (auto &f : target_flags()) cmd.push_back(f);
   if (g.c) cmd.insert(cmd.begin() + 1, "--driver-mode=gcc");
   const size_t first = cmd.size();

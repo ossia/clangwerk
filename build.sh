@@ -104,7 +104,7 @@ own=$prefix/lib/cwk
 mkdir -p "$own/bin" "$own/lib"
 cp -L "$final/bin/clang" "$own/bin/clang.new" && mv "$own/bin/clang.new" "$own/bin/clang" && ln -sf clang "$own/bin/clang++"
 rm -rf "$own/lib/clang" && cp -r "$final/lib/clang" "$own/lib/"
-LLVM_SRC=$llvm TPDE_SRC=$tpde CXX=${b:-$final/bin}/clang++ LINKER=$link LDEXTRA=$extra MARCH=$arch CWK_CLANG=$own/bin/clang++ \
+LLVM_SRC=$llvm TPDE_SRC=$tpde CXX=${b:-$final/bin}/clang++ LINKER=$link LDEXTRA=$extra MARCH=$arch CWK_CLANG=../lib/cwk/bin/clang++ \
   bash "$here/src/build.sh" "$final" "$work/tpde-build" "$work/cwk"
 install -m 755 "$work/cwk" "$prefix/bin/cwk"
 say "Test"
