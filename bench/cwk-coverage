@@ -28,7 +28,7 @@ def main(driver, *args):
     notes.unlink(missing_ok=True)
     data.unlink(missing_ok=True)
     cwk = Path(__file__).resolve().with_name('cwk')
-    # llvm-cov and Ninja read the synthetic source after compilation. Keep it
+    # llvm-cov reads the synthetic source after compilation. Keep it
     # beside the object, but never reuse a saved object without its gcov notes.
     work = obj.absolute().with_suffix('.cwk')
     (work / 'state').unlink(missing_ok=True)
@@ -41,8 +41,14 @@ def main(driver, *args):
         return result.returncode
     if not notes.is_file():
         sys.exit(f'cwk did not emit {notes}')
+    # This generated file is newer than Ninja's recorded rule start. It is
+    # an output, not an input: keeping it in the depfile forces endless rebuilds.
+    main_file, = work.glob('cwk-main.*')
+    dep = Path(flags[flags.index('-MF') + 1])
+    synthetic = os.fsencode(main_file).replace(b' ', b'\\ ')
+    dep.write_bytes(dep.read_bytes().replace(synthetic, b''))
     (work / '0.o').replace(obj)
-    for name in ('0.d', '0.log', '0.text', 'layer', 'layers.log', 'state', 'objects'):
+    for name in ('0.d', '0.in', '0.log', '0.text', 'layer', 'layers.log', 'state', 'objects'):
         (work / name).unlink(missing_ok=True)
     return 0
 
