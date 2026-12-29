@@ -71,6 +71,7 @@
 #include "clang/CodeGen/ModuleBuilder.h"
 #include "clang/Driver/CreateInvocationFromArgs.h"
 #include "clang/Frontend/CompilerInstance.h"
+#include "clang/Frontend/Utils.h"
 #include "clang/Frontend/CompilerInvocation.h"
 #include "clang/Frontend/MultiplexConsumer.h"
 #include "clang/Frontend/TextDiagnosticPrinter.h"
@@ -260,6 +261,7 @@ struct Times {
   int layer;
   double user, kernel;
   long faults;
+  bool tpde;
 };
 
 struct Layer {
@@ -289,6 +291,7 @@ static struct {
   unsigned jobs = std::max(1l, sysconf(_SC_NPROCESSORS_ONLN));
   string out = "a.out", objdir = "cwk.o";
   vector<string> flags;
+  vector<string> gcov;           // -gcov-outputs: absolute gcov stem for each file
   vector<string> libraries;      // what the linker gets after the objects
   vector<string> linker;         // how the driver of Clang runs the linker. An empty argument stands for the objects
   bool verbose = false, once = false, exact = false, optimised = false, passes_disabled = false;
@@ -1440,8 +1443,10 @@ static bool emit(llvm::Module &M, const string &path) {
   vector<uint8_t> buf;
   static const bool comparable = getenv("CWK_COMPARABLE"); // the same back end for all, to compare builds
   const bool debug = g.ci->getCodeGenOpts().getDebugInfo() != llvm::codegenoptions::NoDebugInfo; // TPDE writes none
-  if (auto C = tpde_llvm::LLVMCompiler::create(M.getTargetTriple()); !comparable && !debug && !g.windows && !g.optimised && C && C->compile_to_elf(M, buf))
+  if (auto C = tpde_llvm::LLVMCompiler::create(M.getTargetTriple()); !comparable && !debug && !g.windows && !g.optimised && C && C->compile_to_elf(M, buf)) {
+    g.times[g.unit].tpde = true;
     return write_file(path, reinterpret_cast<char *>(buf.data()), buf.size());
+  }
   // The way of Clang itself, so that every code generation option is the one Clang would use.
   auto OS = std::make_unique<raw_fd_ostream>(path, *new std::error_code);
   if (OS->has_error()) return false;
@@ -1669,6 +1674,13 @@ static bool compile(const vector<unsigned> &todo) {
     if (p == 0) {
       start_process();
       g.unit = i, g.file = file_of(i);
+      // CodeGenModule still references the invocation here. Set the names in
+      // the child, before Release() creates llvm.gcov, including on retries.
+      if (!g.gcov.empty()) {
+        auto &opts = g.ci->getCodeGenOpts();
+        opts.CoverageNotesFile = g.gcov[g.file] + ".gcno";
+        opts.CoverageDataFile = g.gcov[g.file] + ".gcda";
+      }
       if (getenv("CWK_PASS_TIMES")) pass_times = new PassTimes, pass_times->start = PassTimes::cpu(), prctl(PR_SET_NAME, "cwk-front");
       if (g.unit != g.file) share.on = true, share.unit = g.shared->units[i - g.files.size()];
       llvm::FoldingSetSparse = false;
@@ -2569,6 +2581,13 @@ static const string &clang_driver() {
   inv->getCodeGenOpts().ClearASTBeforeBackend = false;
   CompilerInstance CI(inv);
   g.ci = &CI;
+  // -MD/-MF would make every child overwrite the same file. Collect the
+  // complete input set from the start, including PCH and shared headers.
+  struct Inputs : DependencyCollector {
+    bool needSystemDependencies() override { return true; }
+  };
+  std::shared_ptr<Inputs> inputs;
+  if (!g.gcov.empty()) CI.addDependencyCollector(inputs = std::make_shared<Inputs>());
   if (getenv("CWK_PASS_TIMES")) CI.getCodeGenOpts().PassBuilderCallbacks.push_back(time_passes);
   if (g.optimised) CI.getCodeGenOpts().PassBuilderCallbacks.push_back(add_passes);
   else CI.getCodeGenOpts().PassBuilderCallbacks.push_back([](llvm::PassBuilder &PB) {
@@ -2627,6 +2646,12 @@ static const string &clang_driver() {
     string made = object(g.file, ".new"), path = object(g.file);
     if (M && !g.optimised) write_inlined(object(g.file, ".new.in"));
     ok = M && emit(*M, made) && (changes.on || write_deps(CI.getSourceManager()));
+    if (ok && inputs) {
+      string deps = g.files[g.file].path + "\n";
+      for (const auto &file : inputs->getDependencies())
+        if (file != main_file && file != g.files[g.file].path) deps += file + "\n";
+      ok = write_file(object(g.file, ".inputs"), deps.data(), deps.size());
+    }
     if (g.optimised && ok) finish_notes(made);
     if (g.optimised) end_keeping(ok);
     if (pass_times) pass_times->write();
@@ -3097,6 +3122,16 @@ static void choose_headers() {
       if (first) items.push_back({item, 0});
       ++items[i->second].second;
     }
+  }
+  // A coverage batch may contain independent programs. Speculatively loading
+  // a header from a neighbour can add static initializers and phantom counters.
+  // Only preload headers explicitly requested by every input, in source order.
+  if (!g.gcov.empty()) {
+    vector<string> common;
+    for (auto &[item, n] : items)
+      if (size_t(n) == g.files.size()) common.push_back(item);
+    if (!common.empty()) g.groups.push_back({std::move(common), true});
+    return;
   }
   std::stable_sort(items.begin(), items.end(), [](auto &a, auto &b) {
     bool sa = a.first[0] == '<', sb = b.first[0] == '<';
@@ -4763,6 +4798,14 @@ static bool next_call() {
   int code;
   do {
     code = build();
+    if (!code && !g.gcov.empty()) {
+      string report;
+      for (unsigned i = 0; i < g.files.size(); ++i) {
+        auto &t = g.times[i];
+        report += string(t.tpde ? "tpde" : "llvm") + " " + std::to_string(t.layer) + "\n";
+      }
+      if (!write_file(g.objdir + "/backends", report.data(), report.size())) code = 1;
+    }
     reply(code);
     g.idle = true;
     update_kept_code();
@@ -4798,6 +4841,7 @@ static int ask(bool stop) {
 int main(int argc, char **argv) {
   llvm::sys::PrintStackTraceOnErrorSignal(argv[0]);
   bool stop = false, fresh = false;
+  string gcov_outputs;
   int i = 1;
   for (; i < argc && string(argv[i]) != "--"; ++i) {
     string a = argv[i];
@@ -4805,6 +4849,10 @@ int main(int argc, char **argv) {
     if (a == "-j") g.jobs = std::clamp(atoi(value()), 1, max_jobs);
     else if (a == "-o") g.out = value();
     else if (a == "-objdir") g.objdir = value();
+    else if (a == "-gcov-outputs") {
+      gcov_outputs = value();
+      if (gcov_outputs.empty()) return fprintf(stderr, "cwk: missing gcov manifest\n"), 2;
+    }
     else if (a == "-v") g.verbose = true;
     else if (a == "-once") g.once = true;
     else if (a == "-exact") g.exact = true;
@@ -4846,6 +4894,24 @@ int main(int argc, char **argv) {
     g.c_part.push_back("--");
     g.c_part.insert(g.c_part.end(), c_flags.begin(), c_flags.end());
     g.c_part.insert(g.c_part.end(), c_files.begin(), c_files.end());
+  }
+  if (!gcov_outputs.empty()) {
+    if (!g.once || !g.list_only || g.optimised || !g.c_part.empty() || !llvm::is_contained(g.flags, "--coverage"))
+      return fprintf(stderr, "cwk: -gcov-outputs requires -once -objects, one language and -O0 --coverage\n"), 2;
+    for (const auto &flag : g.flags)
+      if (flag.starts_with("-M") || flag.find("-coverage-notes-file") != string::npos || flag.find("-coverage-data-file") != string::npos)
+        return fprintf(stderr, "cwk: conflicting gcov batch flag %s\n", flag.c_str()), 2;
+    std::ifstream in(gcov_outputs);
+    Paths seen;
+    for (string stem; std::getline(in, stem);) {
+      if (!llvm::sys::path::is_absolute(stem) || !seen.insert(stem).second)
+        return fprintf(stderr, "cwk: expected distinct absolute gcov output stems\n"), 2;
+      g.gcov.push_back(stem);
+    }
+    if (!in.eof() || g.gcov.size() != g.files.size())
+      return fprintf(stderr, "cwk: expected one gcov output stem per source in %s\n", gcov_outputs.c_str()), 2;
+    // gcno files are not part of the incremental server's object cache.
+    unlink(state_file().c_str());
   }
   string target = llvm::sys::getDefaultTargetTriple();
   for (size_t k = 0; k < g.flags.size(); ++k)
