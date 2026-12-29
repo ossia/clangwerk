@@ -96,6 +96,7 @@
 #include "llvm/Target/TargetOptions.h"
 #include "llvm/TargetParser/Host.h"
 #include "spdlog/spdlog.h"
+#include "spdlog/sinks/callback_sink.h"
 #include "tpde-llvm/LLVMCompiler.hpp"
 
 namespace llvm {
@@ -262,7 +263,15 @@ struct Times {
   double user, kernel;
   long faults;
   bool tpde;
+  double front, templates, ir, attempt, llvm_backend, write;
+  char rejection[256];
 };
+
+// Each gcov worker owns one slot in the existing shared Times mapping. CPU
+// timers include nested work unless explicitly marked otherwise. Never send
+// compiler diagnostics to stdout (also used for compiler protocol messages).
+static Times *measured = nullptr;
+static const bool measure_gcov = getenv("CWK_GCOV_PROFILE");
 
 struct Layer {
   pid_t pid = -1;
@@ -970,6 +979,47 @@ struct PassTimes {
   }
 };
 static PassTimes *pass_times = nullptr;
+
+static void profile_worker(Times &t) {
+  measured = &t;
+  auto sink = std::make_shared<spdlog::sinks::callback_sink_st>([](const spdlog::details::log_msg &m) {
+    auto &reason = measured->rejection;
+    if (reason[0]) return;
+    size_t i = 0;
+    for (char c : m.payload) {
+      if (i == sizeof(reason) - 1 || c == '\n') break;
+      reason[i++] = c == '\t' || c == '\r' ? ' ' : c;
+    }
+    reason[i] = 0;
+  });
+  auto logger = std::make_shared<spdlog::logger>("cwk-worker", sink);
+  logger->set_level(spdlog::level::err);
+  spdlog::set_default_logger(std::move(logger));
+}
+
+// Interleaved Clang callbacks: charge outermost IR and instantiation spans
+// separately (overlap is possible, neither is additive with front).
+struct ScopeCpu {
+  double *sum;
+  double start;
+  explicit ScopeCpu(double Times::*member) : sum(measured ? &(measured->*member) : nullptr) {
+    if (sum) start = PassTimes::cpu();
+  }
+  ~ScopeCpu() { if (sum) *sum += PassTimes::cpu() - start; }
+};
+struct TemplateCpu : TemplateInstantiationCallback {
+  unsigned depth = 0;
+  double start = 0;
+  void initialize(const Sema &) override {}
+  void finalize(const Sema &) override {}
+  void atTemplateBegin(const Sema &, const Sema::CodeSynthesisContext &C) override {
+    if (C.Kind == Sema::CodeSynthesisContext::TemplateInstantiation && !depth++) start = PassTimes::cpu();
+  }
+  void atTemplateEnd(const Sema &, const Sema::CodeSynthesisContext &C) override {
+    if (C.Kind == Sema::CodeSynthesisContext::TemplateInstantiation && depth && !--depth)
+      measured->templates += PassTimes::cpu() - start;
+  }
+};
 struct MarkCode : llvm::PassInfoMixin<MarkCode> {
   static bool isRequired() { return true; }
   llvm::PreservedAnalyses run(llvm::Module &, llvm::ModuleAnalysisManager &) {
@@ -1443,10 +1493,23 @@ static bool emit(llvm::Module &M, const string &path) {
   vector<uint8_t> buf;
   static const bool comparable = getenv("CWK_COMPARABLE"); // the same back end for all, to compare builds
   const bool debug = g.ci->getCodeGenOpts().getDebugInfo() != llvm::codegenoptions::NoDebugInfo; // TPDE writes none
-  if (auto C = tpde_llvm::LLVMCompiler::create(M.getTargetTriple()); !comparable && !debug && !g.windows && !g.optimised && C && C->compile_to_elf(M, buf)) {
-    g.times[g.unit].tpde = true;
-    return write_file(path, reinterpret_cast<char *>(buf.data()), buf.size());
+  const char *skip = comparable ? "comparable" : debug ? "debug info" : g.windows ? "Windows" : g.optimised ? "optimized" : nullptr;
+  if (!skip) {
+    bool ok;
+    {
+      ScopeCpu attempt(&Times::attempt);
+      auto C = tpde_llvm::LLVMCompiler::create(M.getTargetTriple());
+      ok = C && C->compile_to_elf(M, buf);
+    }
+    if (ok) {
+      g.times[g.unit].tpde = true;
+      ScopeCpu write(&Times::write);
+      return write_file(path, reinterpret_cast<char *>(buf.data()), buf.size());
+    }
   }
+  if (measured && !measured->rejection[0])
+    snprintf(measured->rejection, sizeof measured->rejection, "%s", skip ? skip : "no diagnostic");
+  ScopeCpu backend(&Times::llvm_backend);
   // The way of Clang itself, so that every code generation option is the one Clang would use.
   auto OS = std::make_unique<raw_fd_ostream>(path, *new std::error_code);
   if (OS->has_error()) return false;
@@ -1581,14 +1644,15 @@ struct IncludeRecorder : PPCallbacks {
     last = t, current = next;
   }
   void FileChanged(SourceLocation Loc, FileChangeReason Reason, SrcMgr::CharacteristicKind, FileID) override {
-    if (!timed || g.file >= 0 || (Reason != EnterFile && Reason != ExitFile)) return;
+    if (!timed || (g.file >= 0 && !measured) || (Reason != EnterFile && Reason != ExitFile)) return;
     auto E = SM.getFileEntryRefForID(SM.getFileID(SM.getExpansionLoc(Loc)));
     charge(E ? path_of(E->getFileEntry()) : "-");
   }
   void write_times() {
     if (!timed) return;
     charge("templates");
-    std::ofstream out(g.objdir + "/header-times", g.layer ? std::ios::app : std::ios::trunc);
+    std::ofstream out(measured ? output(g.unit, ".headers") : g.objdir + "/header-times",
+                      !measured && g.layer ? std::ios::app : std::ios::trunc);
     for (auto &[path, t] : times) out << g.layer << "\t" << t << "\t" << path << "\n";
     times.clear();
   }
@@ -1681,6 +1745,7 @@ static bool compile(const vector<unsigned> &todo) {
         opts.CoverageNotesFile = g.gcov[g.file] + ".gcno";
         opts.CoverageDataFile = g.gcov[g.file] + ".gcda";
       }
+      if (measure_gcov && !g.gcov.empty()) profile_worker(g.times[i]);
       if (getenv("CWK_PASS_TIMES")) pass_times = new PassTimes, pass_times->start = PassTimes::cpu(), prctl(PR_SET_NAME, "cwk-front");
       if (g.unit != g.file) share.on = true, share.unit = g.shared->units[i - g.files.size()];
       llvm::FoldingSetSparse = false;
@@ -2137,6 +2202,12 @@ struct StepHandler : PragmaHandler {
     if (share.on) share.size = PP.getSourceManager().getBufferData(g.first).size() + 1, new_bodies.run(), ignore_unused();
     else find_changed_functions(PP.getSourceManager());
     DelayInlineBodies = false; // what the file defines itself, it mostly needs
+    if (measured) {
+      include_recorder->last = now();
+      include_recorder->current.clear();
+      include_recorder->times.clear();
+      g.ci->getSema().TemplateInstCallbacks.push_back(std::make_unique<TemplateCpu>());
+    }
     if (getenv("CWK_TEMPLATE_TIMES")) {
       auto times = std::make_unique<TemplateTimes>();
       template_times = times.get();
@@ -2352,6 +2423,7 @@ struct ChangesConsumer : MultiplexConsumer {
     MultiplexConsumer::HandleCXXStaticMemberVarInstantiation(V);
   }
   bool HandleTopLevelDecl(DeclGroupRef D) override {
+    ScopeCpu ir(&Times::ir);
     if (start_up::on && g.file < 0 && std::any_of(D.begin(), D.end(), start_up::has_one))
       return std::all_of(D.begin(), D.end(), [&](Decl *d) {
         return start_up::keep(g.ci->getSourceManager(), d, [&](Decl *d) { return MultiplexConsumer::HandleTopLevelDecl(DeclGroupRef(d)); });
@@ -2414,7 +2486,11 @@ struct ChangesConsumer : MultiplexConsumer {
       }
     // Clang would optimise here, with all functions from headers still in the module. emit does it later.
     if (auto &options = g.ci->getCodeGenOpts(); g.optimised) g.passes_disabled = options.DisableLLVMPasses, options.DisableLLVMPasses = true;
-    MultiplexConsumer::HandleTranslationUnit(C);
+    {
+      ScopeCpu ir(&Times::ir);
+      MultiplexConsumer::HandleTranslationUnit(C);
+    }
+    if (measured) include_recorder->write_times();
     if (g.ci->getDiagnostics().hasErrorOccurred() || !generator->GetModule()) return;
     if (!new_bodies.headers.empty())
       for (auto &F : *generator->GetModule())
@@ -2603,6 +2679,7 @@ static const string &clang_driver() {
   g.context = &Ctx;
   Action act(&Ctx);
   bool ok = CI.ExecuteAction(act) && !CI.getDiagnostics().hasErrorOccurred();
+  if (measured) measured->front = PassTimes::cpu();
   // Only compilers get here.
   if (template_times) template_times->write();
   if (g.file < 0) _exit(1);
@@ -2820,6 +2897,8 @@ static void loaded() {
     else g.graph[a].push_back(b);
   }
   l.ready = true;
+  if (measure_gcov && !g.gcov.empty())
+    std::ofstream(g.objdir + "/layer-times", std::ios::app) << i << "\t" << (clock_ns() - l.began) * 1e-9 << "\n";
   if (g.verbose) fprintf(stderr, "cwk: layer %d: %zu items, %zu files, %.3f s\n", i, l.items.size(), l.headers.size(), (clock_ns() - l.began) * 1e-9);
   if (l.bodies) send(g.pipes[i][0], "M", 1); // files start from here that cannot use the layers above
   load_next();
@@ -4800,8 +4879,14 @@ static bool next_call() {
     code = build();
     if (!code && !g.gcov.empty()) {
       string report;
+      std::ofstream profile;
+      if (measure_gcov) profile.open(g.objdir + "/worker-times");
       for (unsigned i = 0; i < g.files.size(); ++i) {
         auto &t = g.times[i];
+        if (measure_gcov)
+          profile << t.user << "\t" << t.kernel << "\t" << t.end - t.start << "\t" << t.front << "\t"
+                  << t.templates << "\t" << t.ir << "\t" << t.attempt << "\t" << t.llvm_backend << "\t"
+                  << t.write << "\t" << (t.tpde ? "" : t.rejection) << "\n";
         report += string(t.tpde ? "tpde" : "llvm") + " " + std::to_string(t.layer) + "\n";
       }
       if (!write_file(g.objdir + "/backends", report.data(), report.size())) code = 1;

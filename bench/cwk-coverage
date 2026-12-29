@@ -23,6 +23,10 @@ def compile_batch(flags, sources, objects, depfile, share):
     manifest = work / 'outputs'
     manifest.write_text(''.join(f'{s}\n' for s in stems))
     env = {**os.environ, 'CWK_CACHE': ''}
+    if env.get('CWK_GCOV_PROFILE'):
+        env['CWK_HEADER_TIMES'] = '1'
+        for name in ('layer-times', 'worker-times', 'header-times'):
+            (work / name).unlink(missing_ok=True)
     # Never let one executable or archive member depend on another's symbols.
     if not share:
         env['CWK_DUPLICATES'] = '1'
@@ -33,6 +37,11 @@ def compile_batch(flags, sources, objects, depfile, share):
     ], env=env)
     if result.returncode:
         return result.returncode
+    if env.get('CWK_GCOV_PROFILE'):
+        import json
+        (work / 'inputs.json').write_text(json.dumps({
+            'objects': list(map(str, objects)), 'sources': sources,
+            'pch': '-include-pch' in flags, 'shared': share}))
     deps = set(sources)
     for i, stem in enumerate(stems):
         if not Path(str(stem) + '.gcno').is_file():
@@ -59,6 +68,20 @@ def main(driver, *args):
     opt = next((a for a in reversed(args) if a.startswith('-O')), '-O0')
     if (opt != '-O0' or '-emit-pch' in args or
             not all(a in args for a in ('--coverage', '-MD', '-c', '-o', '-MF', '-MT'))):
+        if os.environ.get('CWK_GCOV_PROFILE') and '-c' in args and '-o' in args:
+            import json
+            import resource
+            import time
+            start = time.monotonic()
+            status = subprocess.call([driver, *args])
+            if not status:
+                usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+                obj = args[args.index('-o') + 1]
+                Path(obj + '.driver-times').write_text(json.dumps({
+                    'object': obj, 'source': args[args.index('-c')+1],
+                    'pch': '-include-pch' in args, 'wall': time.monotonic()-start,
+                    'user': usage.ru_utime, 'kernel': usage.ru_stime}))
+            return status
         os.execv(driver, [driver, *args])
     flags = list(args)
     flags.remove('-MD')
