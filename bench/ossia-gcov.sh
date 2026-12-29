@@ -17,6 +17,7 @@ flags=(-O0 -g --coverage -fprofile-arcs -ftest-coverage)
 "$cxx" "${flags[@]}" -c main.cpp -o ref.o
 "$launcher" "$cxx" "${flags[@]}" -MD -MT cwk.o -MF cwk.d -c main.cpp -o cwk.o
 grep -q 'main.cpp' cwk.d
+if grep -q 'cwk-main' cwk.d; then echo 'synthetic dependency in cwk.d' >&2; exit 1; fi
 for name in ref cwk; do
   "$cxx" --coverage "$name.o" -o "$name"
   "./$name"
