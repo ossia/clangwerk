@@ -1,8 +1,9 @@
 # Clangwerk for ossia score
 
-Experimental Linux x86-64-v3 build from bonninr/clangwerk `ab736a5` (before the
-optimized-build changes). This branch avoids forcing PCH deserialization when
-collecting dependencies and makes the installed compiler relocatable.
+The published Linux x86-64-v3 binary (`v23.1.8-ossia.5`) is based on upstream
+`ab736a5`. The `ossia/23.1.8` branch now includes upstream's optimized builds
+and defers gcov instrumentation to object emission for those builds. Check out
+the release tag for the exact sources of the published binary.
 
 ## Install the binary
 
@@ -67,7 +68,7 @@ Profile SHA-256: `1bab3e899f241755db00ed1ae2801de47428d3ccfb0b513cb6f64ef04f28f4
 
 ## Build this branch from source (without the score profile)
 
-With the [build prerequisites](platforms.md), run from the release checkout:
+With the [build prerequisites](platforms.md), run from the source checkout:
 
 ```sh
 MARCH=x86-64-v3 ./build.sh --prefix "$PWD/work/install"
@@ -75,6 +76,6 @@ MARCH=x86-64-v3 ./build.sh --prefix "$PWD/work/install"
 ./bench/ossia-package.sh "$PWD/work/install" "$PWD/work"
 ```
 
-These commands build a non-PGO equivalent, not the release binary. See `build.sh` for the pinned LLVM and
+These commands build the checked-out version without PGO, not the release binary. See `build.sh` for the pinned LLVM and
 TPDE versions, `patches/` for their changes and `licenses/` in the archive
 for the bundled components' license texts.
