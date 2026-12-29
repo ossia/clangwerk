@@ -4,7 +4,7 @@ set -euo pipefail
 prefix=$(realpath "${1:?expected the install prefix}")
 work=$(realpath "${2:?expected the build work directory}")
 repo=$(cd "$(dirname "$0")/.." && pwd)
-name=clangwerk-23.1.8-ossia.5-linux-x86_64-v3
+name=clangwerk-23.1.8-ossia.6-linux-x86_64-v3
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 pkg=$stage/$name
@@ -14,7 +14,7 @@ install -m755 "$repo/bench/cwk-coverage" "$pkg/bin/"
 install -m755 "$prefix/lib/cwk/bin/clang" "$pkg/lib/cwk/bin/"
 ln -s clang "$pkg/lib/cwk/bin/clang++"
 cp -a "$prefix/lib/cwk/lib/clang" "$pkg/lib/cwk/lib/"
-install -m755 "$repo/bench/ossia-pch.sh" "$repo/bench/ossia-retry.sh" "$repo/bench/ossia-gcov.sh" "$pkg/bench/"
+install -m755 "$repo/bench/ossia-pch.sh" "$repo/bench/ossia-retry.sh" "$repo/bench/ossia-gcov.sh" "$repo/bench/48-gcov.sh" "$pkg/bench/"
 cp "$repo/LICENSE" "$pkg/"
 cp "$repo/docs/ossia.md" "$pkg/README.md"
 llvm=$work/llvm-project

@@ -1,9 +1,9 @@
 # Clangwerk for ossia score
 
-The published Linux x86-64-v3 binary (`v23.1.8-ossia.5`) is based on upstream
-`ab736a5`. The `ossia/23.1.8` branch now includes upstream's optimized builds
-and defers gcov instrumentation to object emission for those builds. Check out
-the release tag for the exact sources of the published binary.
+The Linux x86-64-v3 package `v23.1.8-ossia.6` includes upstream Clangwerk
+`ae3e6e5`, the persistent PCH and single-file retry fixes, and a gcov fix
+that preserves upstream's deferred instrumentation for optimized builds.
+Use the bundled Clang and headers with this version, not those from `.5`.
 
 ## Install the binary
 
@@ -12,8 +12,8 @@ Download the `.tar.xz` archive and `SHA256SUMS` from the same release of
 
 ```sh
 sha256sum -c SHA256SUMS
-tar -xf clangwerk-23.1.8-ossia.5-linux-x86_64-v3.tar.xz
-prefix="$PWD/clangwerk-23.1.8-ossia.5-linux-x86_64-v3"
+tar -xf clangwerk-23.1.8-ossia.6-linux-x86_64-v3.tar.xz
+prefix="$PWD/clangwerk-23.1.8-ossia.6-linux-x86_64-v3"
 export PATH="$prefix/bin:$PATH"
 "$prefix/bench/ossia-pch.sh" "$prefix"
 "$prefix/bench/ossia-retry.sh" "$prefix"
@@ -28,7 +28,7 @@ default ELF link step, including the smoke test. Neither mold nor LLD is bundled
 Use `"$prefix/lib/cwk/bin/clang++"` to produce matching PCH files. For score,
 use `cwk -objects` per group of source files with the same flags, then link
 shared plug-ins separately (tested with LLD 23). This is not a CMake compiler
-replacement or a score build. Use `-O0`.
+replacement or a score build. For the coverage launcher, use `-O0`.
 
 ## CMake/Ninja gcov builds on Linux
 
@@ -42,7 +42,13 @@ and separate gcov data files, not persistent or cross-object header sharing.
 Requires Python 3, LLVM 23's compiler-rt profile runtime (make its `lib` tree
 available under the bundled `clang -print-resource-dir`), and `llvm-cov-23`.
 Run `CXX="$prefix/lib/cwk/bin/clang++" "$prefix/bench/ossia-gcov.sh" "$prefix"`
-to compare execution counts with the plain driver.
+to compare execution counts with the plain driver. For a direct comparison
+at `-O0` and `-O3` independent of the launcher, use:
+
+```sh
+CWK="$prefix/bin/cwk" CLANG="$prefix/lib/cwk/bin/clang++" LLVM_COV=llvm-cov-23 \
+  "$prefix/bench/48-gcov.sh"
+```
 
 ## Rebuilding PCHs
 
@@ -61,9 +67,9 @@ headers parsed while idle. This avoids an extra compile on score's FX plug-in.
 
 ## Optimized binary
 
-The ossia.5 archive uses the ossia.4 score-trained profile with ThinLTO for
+The ossia.6 archive uses the ossia.4 score-trained profile with ThinLTO for
 Clang/LLVM, TPDE and cwk (host Clang and LLD 23.1.6). The profile was collected
-before the PCH, retry and gcov fixes. No instrumentation or profile file is needed at runtime.
+before the upstream optimized-build changes and the three ossia fixes. No instrumentation or profile file is needed at runtime.
 Profile SHA-256: `1bab3e899f241755db00ed1ae2801de47428d3ccfb0b513cb6f64ef04f28f4de`.
 
 ## Build this branch from source (without the score profile)
