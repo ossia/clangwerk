@@ -11,10 +11,11 @@ Download the `.tar.xz` archive and `SHA256SUMS` from the same release of
 
 ```sh
 sha256sum -c SHA256SUMS
-tar -xf clangwerk-23.1.8-ossia.1-linux-x86_64-v3.tar.xz
-prefix="$PWD/clangwerk-23.1.8-ossia.1-linux-x86_64-v3"
+tar -xf clangwerk-23.1.8-ossia.5-linux-x86_64-v3.tar.xz
+prefix="$PWD/clangwerk-23.1.8-ossia.5-linux-x86_64-v3"
 export PATH="$prefix/bin:$PATH"
 "$prefix/bench/ossia-pch.sh" "$prefix"
+"$prefix/bench/ossia-retry.sh" "$prefix"
 ```
 
 Keep `bin` and `lib` together. The package includes `cwk`, patched Clang
@@ -26,11 +27,31 @@ default ELF link step, including the smoke test. Neither mold nor LLD is bundled
 Use `"$prefix/lib/cwk/bin/clang++"` to produce matching PCH files. For score,
 use `cwk -objects` per group of source files with the same flags, then link
 shared plug-ins separately (tested with LLD 23). This is not a CMake compiler
-replacement or a score build. Use `-O0`. Header-change invalidation through a
-PCH has not been fully verified: regenerate affected PCHs and rebuild with
-`-fresh` when in doubt. Stop a server with `cwk -stop -objdir DIR`.
+replacement or a score build. Use `-O0`.
 
-## Build this branch from source
+## Rebuilding PCHs
+
+After editing an input to a precompiled header, your build system must still
+regenerate the PCH **before** running its consumers. Prefer writing a temporary
+file and renaming it into place. Don't overwrite a PCH during compilation.
+With explicit `-include-pch` (also CMake's `-Xclang -include-pch -Xclang PATH`),
+the next call automatically restarts the affected server and invalidates
+its object state. Keep the same object directory. An unchanged PCH reuses
+the server. This does not track implicit PCHs or regenerate PCHs itself.
+Stop a server with `cwk -stop -objdir DIR`.
+
+For a single-source batch that needs whole-file recompilation after a rejected
+function patch, cwk now prefers a previously successful layer to speculative
+headers parsed while idle. This avoids an extra compile on score's FX plug-in.
+
+## Optimized binary
+
+The ossia.5 archive uses the ossia.4 score-trained profile with ThinLTO for
+Clang/LLVM, TPDE and cwk (host Clang and LLD 23.1.6). The profile was collected
+before the two fixes. No instrumentation or profile file is needed at runtime.
+Profile SHA-256: `1bab3e899f241755db00ed1ae2801de47428d3ccfb0b513cb6f64ef04f28f4de`.
+
+## Build this branch from source (without the score profile)
 
 With the [build prerequisites](platforms.md), run from the release checkout:
 
@@ -40,6 +61,6 @@ MARCH=x86-64-v3 ./build.sh --prefix "$PWD/work/install"
 ./bench/ossia-package.sh "$PWD/work/install" "$PWD/work"
 ```
 
-The binary build does not use PGO. See `build.sh` for the pinned LLVM and
+These commands build a non-PGO equivalent, not the release binary. See `build.sh` for the pinned LLVM and
 TPDE versions, `patches/` for their changes and `licenses/` in the archive
 for the bundled components' license texts.
