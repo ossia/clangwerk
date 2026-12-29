@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Make a separate gcov Ninja graph from a freshly configured CMake build."""
+from collections import Counter, defaultdict
+from pathlib import Path
+import re
+import sys
+
+
+RULE = '''rule CWK_GCOV
+  command = ${LAUNCHER}--batch $mode $DEP_FILE $DEFINES $INCLUDES $FLAGS -o $out -c $in
+  description = Building $count gcov objects ($mode): $DEP_FILE
+  depfile = $DEP_FILE
+  deps = gcc
+
+'''
+
+
+def generate():
+    # Only replace the standard CMake compile rule. No response files, code
+    # checkers, module scans, custom commands, escaped paths or extra switches.
+    rules = Path('CMakeFiles/rules.ninja').read_text()
+    supported = set(re.findall(
+        r'^rule ((?:C|CXX)_COMPILER__\S+)\n  depfile = \$DEP_FILE\n  deps = gcc\n'
+        r'  command = \$\{LAUNCHER\}(?:\$\{CODE_CHECK\})?\S+/clang(?:\+\+)? '
+        r'\$DEFINES \$INCLUDES \$FLAGS -MD -MT \$out -MF \$DEP_FILE -o \$out -c \$in$',
+        rules, re.M))
+    original = Path('build.ninja').read_text()
+    # Only share generated symbols within a single shared library. Objects
+    # in static archives may be extracted separately, just like test programs.
+    dsos = set(re.findall(r'^build \S+: CXX_SHARED_LIBRARY_LINKER__(\w+)_Debug ', original, re.M))
+    groups = defaultdict(list)
+    blocks = original.split('\n\n')
+    launcher = str(Path(__file__).resolve().with_name('cwk-coverage'))
+    for index, block in enumerate(blocks):
+        line, _, rest = block.partition('\n')
+        if not line.startswith('build ') or '_COMPILER__' not in line or '$' in line:
+            continue
+        m = re.fullmatch(r'build (\S+\.o): (\S+) (\S+\.(?:cpp|cxx|cc|c))( \| [^|]+?)?(?: \|\| (.+))?', line)
+        if not m or m[2] not in supported:
+            continue
+        obj, rule, source, implicit, order = m.groups()
+        v = dict(re.findall(r'^  (\w+) = (.*)$', rest, re.M))
+        flags = v.get('FLAGS', '').split()
+        if (v.get('LAUNCHER', '').strip() != launcher or v.get('CODE_CHECK') or
+                '--coverage' not in flags or '-emit-pch' in flags or
+                any(a.startswith('-O') and a != '-O0' for a in flags) or
+                v.get('pool') == 'score_heavy_compile' or '/Unity/' in obj):
+            continue
+        target = rule.split('__', 1)[1].split('_unscanned_')[0]
+        dso = target if target in dsos and target not in ('ossia', 'score_plugin_avnd') else ''
+        # Keep all order-only prerequisites, even across test executables.
+        settings = tuple(v.get(k, '') for k in ('DEFINES', 'INCLUDES', 'FLAGS', 'pool'))
+        key = (rule.split('_')[0], dso, implicit or '', settings)
+        groups[key].append((index, obj, source, order or ''))
+    counts = Counter()
+    for (_, dso, implicit, settings), jobs in groups.items():
+        mode = 'shared' if dso else 'independent'
+        for start in range(0, len(jobs), 12):
+            batch = jobs[start:start+12]
+            if len(batch) < 2 or len({j[2] for j in batch}) != len(batch):
+                continue
+            index, obj, _, _ = batch[0]
+            outputs = ' '.join(j[1] for j in batch)
+            inputs = ' '.join(j[2] for j in batch)
+            deps = sorted({d for j in batch for d in j[3].split()})
+            order = ' || ' + ' '.join(deps) if deps else ''
+            for i, *_ in batch:
+                blocks[i] = ''
+            fields = dict(zip(('DEFINES', 'INCLUDES', 'FLAGS', 'pool'), settings))
+            fields.update(LAUNCHER=launcher+' ', DEP_FILE=obj+'.d', mode=mode, count=len(batch))
+            blocks[index] = f'build {outputs}: CWK_GCOV {inputs}{implicit}{order}\n' + '\n'.join(
+                f'  {k} = {v}' for k, v in fields.items() if v)
+            counts[mode] += len(batch)
+            counts['batches'] += 1
+    if not counts:
+        sys.exit('cwk-ninja: no compatible CMake gcov compile rules')
+    Path('cwk.ninja').write_text(RULE + '\n\n'.join(blocks))
+    print('cwk-ninja:', dict(counts))
+
+
+def report():
+    counts = Counter()
+    for path in Path('.').rglob('*.cwk/backends'):
+        lines = path.read_text().splitlines()
+        counts['invocations'] += 1
+        counts['batched objects'] += len(lines) if len(lines) > 1 else 0
+        for line in lines:
+            backend, layer = line.split()
+            counts[backend] += 1
+            counts['non-base layer'] += int(layer) > 0
+    print('cwk-ninja actual backends:', dict(counts))
+
+
+if __name__ == '__main__':
+    report() if sys.argv[1:] == ['--report'] else generate()

@@ -14,7 +14,7 @@ int main(int argc, char**) {
   return 1;
 }
 CC
-flags=(-O0 -g --coverage -fprofile-arcs -ftest-coverage)
+flags=(-O0 -g0 --coverage -fprofile-arcs -ftest-coverage)
 cat > prefix.hpp <<'CC'
 #pragma once
 inline bool expected(int n) { return n == 1; }

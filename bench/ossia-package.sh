@@ -4,17 +4,19 @@ set -euo pipefail
 prefix=$(realpath "${1:?expected the install prefix}")
 work=$(realpath "${2:?expected the build work directory}")
 repo=$(cd "$(dirname "$0")/.." && pwd)
-name=clangwerk-23.1.8-ossia.6-linux-x86_64-v3
+name=clangwerk-23.1.8-ossia.7-linux-x86_64-v3
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 pkg=$stage/$name
 mkdir -p "$pkg"/{bin,bench,lib/cwk/bin,lib/cwk/lib,licenses}
 install -m755 "$prefix/bin/cwk" "$pkg/bin/"
-install -m755 "$repo/bench/cwk-coverage" "$pkg/bin/"
+install -m755 "$repo/bench/cwk-coverage" "$repo/bench/cwk-ninja" "$pkg/bin/"
 install -m755 "$prefix/lib/cwk/bin/clang" "$pkg/lib/cwk/bin/"
 ln -s clang "$pkg/lib/cwk/bin/clang++"
 cp -a "$prefix/lib/cwk/lib/clang" "$pkg/lib/cwk/lib/"
-install -m755 "$repo/bench/ossia-pch.sh" "$repo/bench/ossia-retry.sh" "$repo/bench/ossia-gcov.sh" "$repo/bench/48-gcov.sh" "$pkg/bench/"
+# Do not package a symlink to the build host's local compiler-rt runtime.
+if [[ -L $pkg/lib/cwk/lib/clang/23/lib ]]; then rm "$pkg/lib/cwk/lib/clang/23/lib"; fi
+install -m755 "$repo/bench/ossia-pch.sh" "$repo/bench/ossia-retry.sh" "$repo/bench/ossia-gcov.sh" "$repo/bench/ossia-batch.sh" "$repo/bench/ossia-ninja.sh" "$repo/bench/48-gcov.sh" "$pkg/bench/"
 cp "$repo/LICENSE" "$pkg/"
 cp "$repo/docs/ossia.md" "$pkg/README.md"
 llvm=$work/llvm-project

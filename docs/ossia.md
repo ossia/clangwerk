@@ -1,6 +1,6 @@
 # Clangwerk for ossia score
 
-The Linux x86-64-v3 package `v23.1.8-ossia.6` includes upstream Clangwerk
+The Linux x86-64-v3 package `v23.1.8-ossia.7` includes upstream Clangwerk
 `ae3e6e5`, the persistent PCH and single-file retry fixes, and a gcov fix
 that preserves upstream's deferred instrumentation for optimized builds.
 Use the bundled Clang and headers with this version, not those from `.5`.
@@ -12,8 +12,8 @@ Download the `.tar.xz` archive and `SHA256SUMS` from the same release of
 
 ```sh
 sha256sum -c SHA256SUMS
-tar -xf clangwerk-23.1.8-ossia.6-linux-x86_64-v3.tar.xz
-prefix="$PWD/clangwerk-23.1.8-ossia.6-linux-x86_64-v3"
+tar -xf clangwerk-23.1.8-ossia.7-linux-x86_64-v3.tar.xz
+prefix="$PWD/clangwerk-23.1.8-ossia.7-linux-x86_64-v3"
 export PATH="$prefix/bin:$PATH"
 "$prefix/bench/ossia-pch.sh" "$prefix"
 "$prefix/bench/ossia-retry.sh" "$prefix"
@@ -35,9 +35,40 @@ replacement or a score build. For the coverage launcher, use `-O0`.
 Set `CC` and `CXX` to the bundled `lib/cwk/bin/clang` and `clang++`, then set
 `CMAKE_C_COMPILER_LAUNCHER` and `CMAKE_CXX_COMPILER_LAUNCHER` to the absolute
 path of `bin/cwk-coverage` before configuring a fresh Ninja build. The launcher
-uses one `cwk -once` invocation per `-O0 --coverage` object and leaves PCH,
-optimized and other rules to the driver. This preserves Ninja dependencies
-and separate gcov data files, not persistent or cross-object header sharing.
+handles `-O0 --coverage` objects, including explicit PCH consumers. PCH
+creation, optimized and other rules use the driver. Use `-g0` for TPDE;
+this build supports priority-zero gcov registration and nondefault ELF
+constructor/destructor priorities. Unsupported modules fall back to LLVM.
+
+By default each compile edge is independent. For the score CI build, after
+**each** configure, run in the fresh single-config Ninja build directory:
+
+```sh
+"$prefix/bin/cwk-ninja"
+ninja -f cwk.ninja -j8
+"$prefix/bin/cwk-ninja" --report
+```
+
+This experimental generator recognizes the standard CMake 4.4/4.5 Linux
+compile commands. It leaves build.ninja unchanged. It combines up to twelve
+inputs with identical language, flags, include paths, definitions, implicit
+inputs and pool. It preserves order dependencies, leaves unity and heavy
+objects separate, and uses one worker per edge. A change rebuilds that
+batch. Shared symbol emission is restricted to eligible shared libraries;
+static archive members and separate executables retain independent symbols.
+The compiler can preload headers common to the batch. Layer numbers show
+where workers ran, not the amount of work saved. Run the generator again
+when CMake inputs change. Not intended for arbitrary generated Ninja rules.
+
+Native interface: `cwk -once -objects -j 2 -objdir DIR -o LIST
+-gcov-outputs STEMS -- -O0 -g0 --coverage a.cpp b.cpp`. Supply one distinct
+absolute output stem per source, in order, one per line, with parent
+directories already created. Each worker gets its own `.gcno` and `.gcda`
+path; the object list and `DIR/N.inputs` (zero-based dependencies, one per
+line) are for the launcher. Use `CWK_DUPLICATES=1` across link boundaries.
+Use a fresh private object directory per batch; do not pass `-M` options
+or global coverage paths. The launcher removes old counters before building.
+Check with `bench/ossia-batch.sh PREFIX` and `bench/ossia-ninja.sh PREFIX`.
 
 Requires Python 3, LLVM 23's compiler-rt profile runtime (make its `lib` tree
 available under the bundled `clang -print-resource-dir`), and `llvm-cov-23`.
@@ -67,7 +98,7 @@ headers parsed while idle. This avoids an extra compile on score's FX plug-in.
 
 ## Optimized binary
 
-The ossia.6 archive uses the ossia.4 score-trained profile with ThinLTO for
+The ossia.7 archive uses the ossia.4 score-trained profile with ThinLTO for
 Clang/LLVM, TPDE and cwk (host Clang and LLD 23.1.6). The profile was collected
 before the upstream optimized-build changes and the three ossia fixes. No instrumentation or profile file is needed at runtime.
 Profile SHA-256: `1bab3e899f241755db00ed1ae2801de47428d3ccfb0b513cb6f64ef04f28f4de`.
