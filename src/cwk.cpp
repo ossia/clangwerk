@@ -4845,6 +4845,21 @@ int main(int argc, char **argv) {
   if (char *cwd = getcwd(nullptr, 0)) all += cwd, free(cwd);
   for (int k = 1; k < argc; ++k)
     if (string(argv[k]) != "-v" && string(argv[k]) != "-fresh") all += string("\n") + argv[k];
+  // The PCH is already mapped in layer zero, below the layers that find_changes
+  // can replace. A new PCH needs a new server, state file and backup key, even
+  // when installed by rename with the same size and modification time.
+  for (size_t k = 0; !stop && k < g.flags.size(); ++k) {
+    if (g.flags[k] != "-include-pch" && g.flags[k] != "-Xclang=-include-pch") continue;
+    if (++k < g.flags.size() && g.flags[k] == "-Xclang") ++k; // CMake
+    if (k == g.flags.size()) return fprintf(stderr, "cwk: missing path after -include-pch\n"), 2;
+    llvm::StringRef path = g.flags[k];
+    path.consume_front("-Xclang=");
+    struct stat st;
+    if (stat(path.data(), &st)) return perror(path.data()), 1;
+    all += "\nPCH " + std::to_string(st.st_dev) + ":" + std::to_string(st.st_ino) + ":" + std::to_string(st.st_size) +
+           ":" + std::to_string(st.st_mtim.tv_sec) + ":" + std::to_string(st.st_mtim.tv_nsec) +
+           ":" + std::to_string(st.st_ctim.tv_sec) + ":" + std::to_string(st.st_ctim.tv_nsec);
+  }
   g.key = std::hash<string>()(all);
   if (!g.c_part.empty() && (stop || fresh)) {
     mkdir(g.objdir.c_str(), 0755);
