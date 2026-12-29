@@ -15,6 +15,60 @@ RULE = '''rule CWK_GCOV
 '''
 
 
+def include_hints(source):
+    # Only a grouping hint. choose_headers() in cwk checks guards, conditional
+    # includes and the all-input intersection again, using the real files.
+    result = set()
+    path = Path(source)
+    try:
+        with path.open('rb') as f:
+            text = f.read(65536).decode(errors='replace')
+    except OSError:  # Generated later by Ninja
+        return result
+    depth = 0
+    for line in text.splitlines():
+        directive = line.lstrip()
+        if not directive.startswith('#'):
+            continue
+        directive = directive[1:].lstrip()
+        if directive.startswith('if'):
+            depth += 1
+        elif directive.startswith('endif'):
+            depth = max(depth - 1, 0)
+        elif depth == 0 and (m := re.match(r'include\s*([<"])([^>"]+)[>"]', directive)):
+            name = m[2]
+            if m[1] == '"' and (path.parent / name).is_file():
+                name = str((path.parent / name).resolve())
+            result.add(m[1] + name)
+    return result
+
+
+def batches(jobs):
+    chunks = [jobs[i:i+12] for i in range(0, len(jobs), 12)]
+    if len(chunks) < 2 or len({j[2] for j in jobs}) != len(jobs):
+        return chunks
+    hints = {j[0]: include_hints(j[2]) for j in jobs}
+
+    def common(chunk):
+        return set.intersection(*(hints[j[0]] for j in chunk))
+
+    # Repack only misses. Never break a working group, change batch sizes,
+    # reorder link inputs, or introduce a new edge. Ties use source order.
+    misses = [i for i, chunk in enumerate(chunks) if len(chunk) > 1 and not common(chunk)]
+    if len(misses) < 2:
+        return chunks
+    remaining = [j for i in misses for j in chunks[i]]
+    for i in misses:
+        n = len(chunks[i])
+        freq = Counter(h for j in remaining for h in sorted(hints[j[0]]))
+        best = freq.most_common(1)
+        if best and best[0][1] >= n:
+            header = best[0][0]
+            remaining.sort(key=lambda j: header not in hints[j[0]])
+        chunks[i], remaining = remaining[:n], remaining[n:]
+    return chunks
+
+
 def generate():
     # Only replace the standard CMake compile rule. No response files, code
     # checkers, module scans, custom commands, escaped paths or extra switches.
@@ -43,7 +97,7 @@ def generate():
         flags = v.get('FLAGS', '').split()
         if (v.get('LAUNCHER', '').strip() != launcher or v.get('CODE_CHECK') or
                 '--coverage' not in flags or '-emit-pch' in flags or
-                any(a.startswith('-O') and a != '-O0' for a in flags) or
+                next((a for a in reversed(flags) if a.startswith('-O')), '-O0') != '-O0' or
                 v.get('pool') == 'score_heavy_compile' or '/Unity/' in obj):
             continue
         target = rule.split('__', 1)[1].split('_unscanned_')[0]
@@ -55,8 +109,7 @@ def generate():
     counts = Counter()
     for (_, dso, implicit, settings), jobs in groups.items():
         mode = 'shared' if dso else 'independent'
-        for start in range(0, len(jobs), 12):
-            batch = jobs[start:start+12]
+        for batch in batches(jobs):
             if len(batch) < 2 or len({j[2] for j in batch}) != len(batch):
                 continue
             index, obj, _, _ = batch[0]

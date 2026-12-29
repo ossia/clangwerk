@@ -1,6 +1,6 @@
 # Clangwerk for ossia score
 
-The Linux x86-64-v3 package `v23.1.8-ossia.7` includes upstream Clangwerk
+The Linux x86-64-v3 package `v23.1.8-ossia.8` includes upstream Clangwerk
 `ae3e6e5`, the persistent PCH and single-file retry fixes, and a gcov fix
 that preserves upstream's deferred instrumentation for optimized builds.
 Use the bundled Clang and headers with this version, not those from `.5`.
@@ -12,8 +12,8 @@ Download the `.tar.xz` archive and `SHA256SUMS` from the same release of
 
 ```sh
 sha256sum -c SHA256SUMS
-tar -xf clangwerk-23.1.8-ossia.7-linux-x86_64-v3.tar.xz
-prefix="$PWD/clangwerk-23.1.8-ossia.7-linux-x86_64-v3"
+tar -xf clangwerk-23.1.8-ossia.8-linux-x86_64-v3.tar.xz
+prefix="$PWD/clangwerk-23.1.8-ossia.8-linux-x86_64-v3"
 export PATH="$prefix/bin:$PATH"
 "$prefix/bench/ossia-pch.sh" "$prefix"
 "$prefix/bench/ossia-retry.sh" "$prefix"
@@ -60,6 +60,32 @@ The compiler can preload headers common to the batch. Layer numbers show
 where workers ran, not the amount of work saved. Run the generator again
 when CMake inputs change. Not intended for arbitrary generated Ninja rules.
 
+Version .8 honors the last optimization option and regroups batches lacking a
+common include by direct include hints. Hints never bypass the compiler's own
+header eligibility checks. X86-64 can now emit `llvm.x86.sse2.pmovmskb.128`
+and `llvm.ubsantrap` (including the sanitizer code). Run `bench/ossia-backend.sh PREFIX`
+and `bench/ossia-profile.sh PREFIX` to exercise those changes.
+
+### Measuring a clean Ninja coverage build
+
+Use `CWK_GCOV_PROFILE=1 ninja -f cwk.ninja -j8` with the launcher. This is
+independent of `CWK_PROFILE` (stack sampling). Per `<first-object>.cwk/`:
+
+- `inputs.json` and `backends` identify source, object and backend in manifest order.
+- `worker-times` is TSV in the same order: user, system, elapsed, frontend,
+  template instantiation, IR callbacks, TPDE attempt, LLVM fallback, TPDE
+  object write (seconds), then first rejection diagnostic if available.
+  Durations other than elapsed are process CPU time for the final attempt.
+  Frontend includes parsing, IR generation, instrumentation and template work;
+  callback spans can overlap. LLVM fallback includes LLVM's object writer.
+- `N.headers` and `header-times` measure exclusive include wall times in workers
+  and shared layers respectively. `layer-times` records preparation wall time.
+- `*.driver-times` next to driver-built objects (including PCH) records CPU and
+  wall time for rules which bypass Clangwerk. Preserve `.ninja_log` too.
+
+Run score's `ci/coverage.profile.py --report-only OUTPUT_DIR` in the build
+folder to summarize. Use a fresh tree: Ninja appends records across builds.
+
 Native interface: `cwk -once -objects -j 2 -objdir DIR -o LIST
 -gcov-outputs STEMS -- -O0 -g0 --coverage a.cpp b.cpp`. Supply one distinct
 absolute output stem per source, in order, one per line, with parent
@@ -98,7 +124,7 @@ headers parsed while idle. This avoids an extra compile on score's FX plug-in.
 
 ## Optimized binary
 
-The ossia.7 archive uses the ossia.4 score-trained profile with ThinLTO for
+The ossia.8 archive uses the ossia.4 score-trained profile with ThinLTO for
 Clang/LLVM, TPDE and cwk (host Clang and LLD 23.1.6). The profile was collected
 before the upstream optimized-build changes and the three ossia fixes. No instrumentation or profile file is needed at runtime.
 Profile SHA-256: `1bab3e899f241755db00ed1ae2801de47428d3ccfb0b513cb6f64ef04f28f4de`.
