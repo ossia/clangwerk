@@ -2466,7 +2466,16 @@ static int build() {
       std::map<int, vector<unsigned>> by_layer = std::exchange(first, {});
       double r = by_layer.empty() ? now() : t;
       if (by_layer.empty()) {
-        for (unsigned i : rest) by_layer[layer_for(g.files[file_of(i)])].push_back(i);
+        for (unsigned i : rest) {
+          const File &f = g.files[file_of(i)];
+          int layer = layer_for(f);
+          // A single-source batch can acquire speculative layers while idle.
+          // Keep them for patches, but after a rejected patch go straight to
+          // the layer that compiled the full file, not an untried deeper one.
+          if (g.files.size() == 1 && round && !trying.count(i) && f.proven == g.generation)
+            layer = std::min(layer, f.proven_layer);
+          by_layer[layer].push_back(i);
+        }
         unsigned spare = g.jobs - std::min<size_t>(g.jobs, rest.size());
         rest.clear();
         for (auto &w : by_layer) divide(w.second, spare, trying);
