@@ -1,0 +1,95 @@
+diff --git a/tpde-llvm/src/LLVMCompilerBase.hpp b/tpde-llvm/src/LLVMCompilerBase.hpp
+index 0479aab..30a7326 100644
+--- a/tpde-llvm/src/LLVMCompilerBase.hpp
++++ b/tpde-llvm/src/LLVMCompilerBase.hpp
+@@ -971,6 +971,7 @@ bool LLVMCompilerBase<Adaptor, Derived, Config>::hook_post_func_sym_init() {
+       }
+ 
+       struct Structor {
++        unsigned priority;
+         SymRef func;
+         SecRef group;
+       };
+@@ -996,24 +997,22 @@ bool LLVMCompilerBase<Adaptor, Derived, Config>::hook_post_func_sym_init() {
+             return false;
+           }
+         }
+-        unsigned prio_val = prio->getLimitedValue(65535);
+-        if (prio_val != 65535) {
+-          TPDE_LOG_ERR("ctor/dtor priorities not implemented");
+-          return false;
+-        }
+-        structors.emplace_back(global_sym(ptr), group);
++        unsigned priority = prio->getZExtValue();
++        structors.emplace_back(priority, global_sym(ptr), group);
+       }
+ 
+       const auto is_ctor = (name == "llvm.global_ctors");
+ 
+-      // One array section per comdat group. They stay in the order of the list:
++      // Keep consecutive entries of equal priority and group in input order:
+       // an inline variable has to be initialized before what comes after it.
+ 
+       SecRef secref = SecRef();
+       for (size_t i = 0; i < structors.size(); ++i) {
+         const auto &s = structors[i];
+-        if (i == 0 || structors[i - 1].group != s.group) {
+-          secref = this->assembler.create_structor_section(is_ctor, s.group);
++        if (i == 0 || structors[i - 1].group != s.group ||
++            structors[i - 1].priority != s.priority) {
++          secref = this->assembler.create_structor_section(
++              is_ctor, s.group, s.priority);
+         }
+         auto &sec = this->assembler.get_section(secref);
+         sec.data.resize(sec.data.size() + 8);
+diff --git a/tpde/include/tpde/AssemblerElf.hpp b/tpde/include/tpde/AssemblerElf.hpp
+index d4393aa..fe44468 100644
+--- a/tpde/include/tpde/AssemblerElf.hpp
++++ b/tpde/include/tpde/AssemblerElf.hpp
+@@ -63,7 +63,8 @@ private:
+   [[nodiscard]] SymRef create_section_symbol(SecRef ref, std::string_view name);
+ 
+ public:
+-  SecRef create_structor_section(bool init, SecRef group = SecRef());
++  SecRef create_structor_section(bool init, SecRef group = SecRef(),
++                                 u32 priority = 65535);
+ 
+   void rename_section(SecRef, std::string_view) override;
+ 
+diff --git a/tpde/src/AssemblerElf.cpp b/tpde/src/AssemblerElf.cpp
+index 87fc041..1dadafd 100644
+--- a/tpde/src/AssemblerElf.cpp
++++ b/tpde/src/AssemblerElf.cpp
+@@ -7,6 +7,7 @@
+ #include "tpde/StringTable.hpp"
+ #include "tpde/util/misc.hpp"
+ #include <span>
++#include <string>
+ #include <string_view>
+ 
+ namespace tpde::elf {
+@@ -134,15 +135,21 @@ const char *AssemblerElf::sec_name(SecRef ref) const {
+   return SHSTRTAB.data() + sec.name;
+ }
+ 
+-SecRef AssemblerElf::create_structor_section(bool init, SecRef group) {
+-  // TODO: priorities
++SecRef AssemblerElf::create_structor_section(bool init, SecRef group,
++                                              u32 priority) {
+   TargetInfo::SectionFlags flags{
+       .type = u32(init ? SHT_INIT_ARRAY : SHT_FINI_ARRAY),
+       .flags = SHF_ALLOC | SHF_WRITE,
+       .name = 0,
+       .align = 8};
+   SecRef secref = create_section(flags);
+-  rename_section(secref, init ? ".init_array" : ".fini_array");
++  // The linker sorts suffixed input sections by numerical priority. Keep the
++  // default unsuffixed and leave destruction order to the runtime.
++  const char *name = init ? ".init_array" : ".fini_array";
++  if (priority == 65535)
++    rename_section(secref, name);
++  else
++    rename_section(secref, std::string(name) + "." + std::to_string(priority));
+   if (group.valid()) {
+     add_to_group(group, secref);
+   }
