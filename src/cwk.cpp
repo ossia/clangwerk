@@ -620,6 +620,10 @@ static bool emit(llvm::Module &M, const string &path) {
   // The way of Clang itself, so that every code generation option is the one Clang would use.
   auto OS = std::make_unique<raw_fd_ostream>(path, *new std::error_code);
   if (OS->has_error()) return false;
+  // EmitLLVMOnlyAction already ran GCOVProfiler. Running it again when lowering
+  // the module registers a second writer and counts every execution twice.
+  g.ci->getCodeGenOpts().CoverageNotesFile.clear();
+  g.ci->getCodeGenOpts().CoverageDataFile.clear();
   emitBackendOutput(*g.ci, g.ci->getCodeGenOpts(), g.ci->getTarget().getDataLayoutString(), &M, Backend_EmitObj,
                     g.ci->getVirtualFileSystemPtr(), std::move(OS));
   return !g.ci->getDiagnostics().hasErrorOccurred();
