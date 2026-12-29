@@ -29,6 +29,20 @@ use `cwk -objects` per group of source files with the same flags, then link
 shared plug-ins separately (tested with LLD 23). This is not a CMake compiler
 replacement or a score build. Use `-O0`.
 
+## CMake/Ninja gcov builds on Linux
+
+Set `CC` and `CXX` to the bundled `lib/cwk/bin/clang` and `clang++`, then set
+`CMAKE_C_COMPILER_LAUNCHER` and `CMAKE_CXX_COMPILER_LAUNCHER` to the absolute
+path of `bin/cwk-coverage` before configuring a fresh Ninja build. The launcher
+uses one `cwk -once` invocation per `-O0 --coverage` object and leaves PCH,
+optimized and other rules to the driver. This preserves Ninja dependencies
+and separate gcov data files, not persistent or cross-object header sharing.
+
+Requires Python 3, LLVM 23's compiler-rt profile runtime (make its `lib` tree
+available under the bundled `clang -print-resource-dir`), and `llvm-cov-23`.
+Run `CXX="$prefix/lib/cwk/bin/clang++" "$prefix/bench/ossia-gcov.sh" "$prefix"`
+to compare execution counts with the plain driver.
+
 ## Rebuilding PCHs
 
 After editing an input to a precompiled header, your build system must still
@@ -48,7 +62,7 @@ headers parsed while idle. This avoids an extra compile on score's FX plug-in.
 
 The ossia.5 archive uses the ossia.4 score-trained profile with ThinLTO for
 Clang/LLVM, TPDE and cwk (host Clang and LLD 23.1.6). The profile was collected
-before the two fixes. No instrumentation or profile file is needed at runtime.
+before the PCH, retry and gcov fixes. No instrumentation or profile file is needed at runtime.
 Profile SHA-256: `1bab3e899f241755db00ed1ae2801de47428d3ccfb0b513cb6f64ef04f28f4de`.
 
 ## Build this branch from source (without the score profile)

@@ -10,10 +10,11 @@ trap 'rm -rf "$stage"' EXIT
 pkg=$stage/$name
 mkdir -p "$pkg"/{bin,bench,lib/cwk/bin,lib/cwk/lib,licenses}
 install -m755 "$prefix/bin/cwk" "$pkg/bin/"
+install -m755 "$repo/bench/cwk-coverage" "$pkg/bin/"
 install -m755 "$prefix/lib/cwk/bin/clang" "$pkg/lib/cwk/bin/"
 ln -s clang "$pkg/lib/cwk/bin/clang++"
 cp -a "$prefix/lib/cwk/lib/clang" "$pkg/lib/cwk/lib/"
-install -m755 "$repo/bench/ossia-pch.sh" "$repo/bench/ossia-retry.sh" "$pkg/bench/"
+install -m755 "$repo/bench/ossia-pch.sh" "$repo/bench/ossia-retry.sh" "$repo/bench/ossia-gcov.sh" "$pkg/bench/"
 cp "$repo/LICENSE" "$pkg/"
 cp "$repo/docs/ossia.md" "$pkg/README.md"
 llvm=$work/llvm-project

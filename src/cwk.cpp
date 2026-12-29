@@ -1446,6 +1446,12 @@ static bool emit(llvm::Module &M, const string &path) {
   auto OS = std::make_unique<raw_fd_ostream>(path, *new std::error_code);
   if (OS->has_error()) return false;
   if (code_id) recorder.begin(M), M.getContext().setDiagnosticHandler(std::make_unique<changed::Watch>(recorder));
+  // At -O0 EmitLLVMOnlyAction already ran the gcov pass. Running it again
+  // doubles the counts. Optimised builds defer LLVM passes until here.
+  if (!g.optimised) {
+    g.ci->getCodeGenOpts().CoverageNotesFile.clear();
+    g.ci->getCodeGenOpts().CoverageDataFile.clear();
+  }
   emitBackendOutput(*g.ci, g.ci->getCodeGenOpts(), g.ci->getTarget().getDataLayoutString(), &M, Backend_EmitObj,
                     g.ci->getVirtualFileSystemPtr(), std::move(OS));
   if (const string text = recorder.notes.text(); code_id) write_file(path + ".why", text.data(), text.size());
