@@ -4366,13 +4366,22 @@ static int build() {
   };
   std::map<unsigned, Paths> avoided; // what each file avoided before this build
   auto compile_rest = [&] {
+    bool retry_whole = false;
     for (int round = 0; !rest.empty() || !first.empty(); ++round) {
       std::map<int, vector<unsigned>> by_layer = std::exchange(first, {});
       double r = by_layer.empty() ? now() : t;
       if (by_layer.empty()) {
         save_last_objects(rest);
         new_round(rest.size(), rest.size() * 2 <= g.jobs);
-        for (unsigned i : rest) by_layer[layer_for(g.files[file_of(i)])].push_back(i);
+        for (unsigned i : rest) {
+          const File &f = g.files[file_of(i)];
+          int layer = layer_for(f);
+          // A single file can acquire new layers while idle. Try them for a patch,
+          // but if it needs a full compile, prefer the layer that worked before.
+          if (retry_whole && f.proven == g.generation) layer = std::min(layer, f.proven_layer);
+          by_layer[layer].push_back(i);
+        }
+        retry_whole = false;
         unsigned spare = g.jobs - std::min<size_t>(g.jobs, rest.size());
         rest.clear();
         for (auto &w : by_layer) divide(w.second, spare, trying);
@@ -4400,7 +4409,7 @@ static int build() {
             f.fresh = g.optimised;
             f.proven = g.generation, f.proven_layer = layer;
           } else if (s == Whole) {
-            trying.erase(i);
+            retry_whole = trying.erase(i) && g.files.size() == 1;
             if (g.verbose) fprintf(stderr, "cwk: again, the whole file: %s\n%s", f.path.c_str(), messages(i, shared.count(i)).c_str());
             again.push_back(i);
             continue;
