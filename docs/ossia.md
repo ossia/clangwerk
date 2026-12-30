@@ -66,6 +66,18 @@ header eligibility checks. X86-64 can now emit `llvm.x86.sse2.pmovmskb.128`
 and `llvm.ubsantrap` (including the sanitizer code). Run `bench/ossia-backend.sh PREFIX`
 and `bench/ossia-profile.sh PREFIX` to exercise those changes.
 
+### Optional profile-guided batches (experimental, after .8)
+
+Set `CWK_BATCH_PROFILE=/absolute/path/to/compile-profile.csv` when running
+`cwk-ninja` to split expensive independent batches. `CWK_BATCH_TARGET_MS`
+(default 30000) is a soft target for the sum of the previous per-object CPU
+milliseconds, not a wall-time limit. Splits preserve header groups, retain
+at least two inputs and never change shared-symbol batches. Groups with any
+unmatched object paths stay unchanged. Use a profile from a similar machine
+and configuration, and a clean build tree when changing the profile so no
+obsolete `.gcno` files or profiling sidecars remain. Extra layer preparation
+can cost more than the time saved; measure before enabling in CI.
+
 ### Measuring a clean Ninja coverage build
 
 Use `CWK_GCOV_PROFILE=1 ninja -f cwk.ninja -j8` with the launcher. This is

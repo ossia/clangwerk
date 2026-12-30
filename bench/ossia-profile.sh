@@ -58,3 +58,31 @@ if Path('../report').exists():
 PY
 ninja -f cwk.ninja | grep 'no work to do'
 echo 'Last flag, header grouping, counters and worker profiles passed.'
+
+# Give one header group a full profile, leaving the other one incomplete.
+# A 30s target splits 12 x 7.5s into three four-input groups.
+python3 - <<'PY'
+import csv, json
+from pathlib import Path
+with open('costs.csv', 'w', newline='') as f:
+    out = csv.writer(f)
+    out.writerow(['object', 'cpu_ms'])
+    for manifest in Path('.').rglob('*.cwk/inputs.json'):
+        batch = json.loads(manifest.read_text())
+        for obj, src in zip(batch['objects'], batch['sources']):
+            if Path(src).stem != '1':
+                out.writerow([obj, 7500])
+PY
+CWK_BATCH_PROFILE=costs.csv CWK_BATCH_TARGET_MS=30000 "$prefix/bin/cwk-ninja"
+python3 - <<'PY'
+from pathlib import Path
+lines = [line for line in Path('cwk.ninja').read_text().splitlines() if ': CWK_GCOV ' in line]
+groups = [[int(Path(s).stem) for s in l.split(': CWK_GCOV ')[1].split(' |')[0].split()] for l in lines]
+assert sorted(map(len, groups)) == [4, 4, 4, 12]
+assert sorted(i for group in groups for i in group) == list(range(24))
+assert all(i % 2 == (len(g) == 12) for g in groups for i in g)
+PY
+ninja -f cwk.ninja -j4
+for i in {0..23}; do ./t"$i"; done
+ninja -f cwk.ninja | grep 'no work to do'
+echo 'Profile-guided splits and partial profile fallback passed.'
