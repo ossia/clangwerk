@@ -1,8 +1,8 @@
 # Build ossia score with Clangwerk
 
 Use the prebuilt compiler on **Linux x86-64-v3** (tested on Ubuntu 24.04).
-This builds score with Unity, dynamic plug-ins and LLD. It skips tests,
-C++ optimization and debug symbols. Use a regular Debug build for stepping through code.
+Each `.cpp` compiles separately, with precompiled headers and dynamic plug-ins.
+Unity and tests are off. The default favors fast rebuilds over debug symbols.
 
 <details>
 <summary>First time building score? Install the Ubuntu dependencies.</summary>
@@ -40,6 +40,10 @@ Keep this directory in place: Ninja calls `cwk-cxx` on rebuilds.
 The script downloads and verifies [ossia's Clangwerk .8](https://github.com/ossia/clangwerk/releases/tag/v23.1.8-ossia.8)
 inside `build-clangwerk`. It does not replace your system compiler.
 
+To step through C++ in a debugger, run `./build.sh ~/score --symbols` instead.
+It enables split DWARF and uses LLVM rather than TPDE. Switching modes rebuilds
+objects. Both modes generate `build-clangwerk/compile_commands.json` for editors.
+
 ## After an edit
 
 ```sh
@@ -53,8 +57,3 @@ Restart score to load the rebuilt plug-in.
 **Parallelism:** The first build defaults to four jobs. On a larger machine,
 use `CMAKE_BUILD_PARALLEL_LEVEL=16 ./build.sh ~/score`. Reduce the job count
 if you run out of memory.
-
-On a Threadripper PRO 7965WX (48 jobs, 128 GB RAM), the first build took
-**1m53s** including the compiler download and configuration, after checkout
-and dependency installation. Unity favors clean builds: editing one source
-can recompile several files together.

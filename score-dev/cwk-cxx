@@ -20,9 +20,15 @@ with tempfile.TemporaryDirectory(dir='.') as tmp:
     work = Path(tmp).name
     # cwk treats any .o argument as linker input, even the value of -MT.
     # Ask Clang for a placeholder target, then omit cwk's temporary main file.
-    # Append -O0 last: some DSP targets explicitly request -O3 even in Debug.
+    # Even Debug has DSP targets that append -O3 -g0. Select our mode last.
+    debug = ['-g0']
+    if '-gsplit-dwarf' in args:
+        # Without explicit paths all cwk workers write the same cwk-main.dwo.
+        dwo = str(Path(obj).with_suffix('.dwo'))
+        debug = ['-g3', '-Xclang', '-split-dwarf-file', '-Xclang', dwo,
+                 '-Xclang', '-split-dwarf-output', '-Xclang', dwo]
     cmd = [cwk, '-once', '-objects', '-j', '1', '-objdir', work, '-o', work+'/objects',
-           '--', *args[:-9], '-O0', '-g0', '-Wno-c++98-compat-extra-semi',
+           '--', *args[:-9], '-O0', *debug, '-Wno-c++98-compat-extra-semi',
            '-Wno-undefined-inline', '-MD', '-MT', 'cwk', '-MF', dep, source]
     rc = subprocess.call(cmd, env={**os.environ, 'CWK_CACHE': ''})
     if rc:
