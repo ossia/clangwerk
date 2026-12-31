@@ -1,6 +1,6 @@
 # Build ossia score with Clangwerk
 
-Use the prebuilt compiler on **Linux x86-64-v3** (tested on Ubuntu 24.04).
+Use the prebuilt compiler and auld linker on **Linux x86-64-v3** (Ubuntu 24.04 or similar).
 Each `.cpp` compiles separately, with precompiled headers and dynamic plug-ins.
 Unity and tests are off. The default favors fast rebuilds over debug symbols.
 
@@ -9,7 +9,7 @@ Unity and tests are off. The default favors fast rebuilds over debug symbols.
 
 ```sh
 sudo apt update
-sudo apt install git curl xz-utils python3 build-essential pkg-config cmake ninja-build lld \
+sudo apt install git curl xz-utils python3 build-essential pkg-config cmake ninja-build libzstd1 zlib1g \
   qt6-base-dev qt6-base-private-dev qt6-declarative-dev qt6-declarative-private-dev \
   qt6-scxml-dev qt6-svg-dev qt6-connectivity-dev qt6-websockets-dev qt6-serialport-dev \
   qt6-shadertools-dev libqt6opengl6-dev libasound2-dev libfftw3-dev libdbus-1-dev \
@@ -20,7 +20,7 @@ sudo apt install git curl xz-utils python3 build-essential pkg-config cmake ninj
 ```
 
 For other distributions, see [score's build guide](https://ossia.io/score-docs/development/build/hacking.html).
-Use CMake 3.25+ and make sure `ld.lld` is on your `PATH`.
+Use CMake 3.25+ and glibc 2.38+ for the bundled linker.
 
 </details>
 
@@ -37,8 +37,11 @@ git clone --recursive -j8 https://github.com/ossia/score.git ~/score
 Already have score? Skip the clone and replace `~/score` with your checkout.
 Keep this directory in place: Ninja calls `cwk-cxx` on rebuilds.
 
-The script downloads and verifies [ossia's Clangwerk .8](https://github.com/ossia/clangwerk/releases/tag/v23.1.8-ossia.8)
-inside `build-clangwerk`. It does not replace your system compiler.
+The script downloads and verifies [Clangwerk .8](https://github.com/ossia/clangwerk/releases/tag/v23.1.8-ossia.8)
+and [auld](https://github.com/MaskRay/auld/commit/49b6d418eb7c0ab54016420e386beb2bc8b428e0)
+inside `build-clangwerk`. It does not replace system tools. Run it again to
+upgrade an existing Clangwerk build. To use system LLD instead, install `lld`
+and run `CWK_LINKER=lld ./build.sh ~/score`.
 
 To step through C++ in a debugger, run `./build.sh ~/score --symbols` instead.
 It enables split DWARF and uses LLVM rather than TPDE. Switching modes rebuilds
